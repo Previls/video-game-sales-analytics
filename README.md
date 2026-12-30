@@ -1,113 +1,114 @@
 # Video Game Industry Analytics (BigQuery SQL & Looker Studio)
 
-An end-to-end data analytics project analyzing global sales of 11,000+ video games to identify regional market trends, publisher performance, and the impact of critic scores.
-
----
+An end-to-end data analytics project analyzing global sales of **11,562 video games** (**8,920.3M copies sold** total) to identify regional market trends, publisher performance, and the impact of critic scores.
 
 ## Tech Stack
-- **Database:** Google BigQuery (SQL)
+- **Database:** Google BigQuery (Standard SQL)
 - **Visualization:** Looker Studio
 - **Dataset:** Video Game Sales with Ratings (Kaggle)
 
----
+## Interactive Dashboard
+- **Live Report:** [Open Interactive Looker Studio Dashboard](https://datastudio.google.com/reporting/f0d35c4f-380a-41dd-b718-b938267ff2e7)
 
-##  Interactive Dashboard
- [Link to Live Looker Studio Dashboard](https://datastudio.google.com/u/0/reporting/f0d35c4f-380a-41dd-b718-b938267ff2e7/page/vLKCG)
+## Data Notes
+- Sales columns (`NA_Sales`, `JP_Sales`, `Global_Sales`) represent **millions of copies sold** (unit sales, not revenue in USD).
+- Each row in the dataset represents a game **release on a specific platform**, so Task 3 identifies each top publisher's best-selling **single-platform release**.
+- Games with missing `Critic_Score` values were excluded when calculating score-tier averages (Task 2).
 
----
+## Tasks & SQL Queries
 
-##  Tasks & SQL Queries
-
-### Task 1: Regional Preferences (NA vs JP)
-- **Logic:** Used CTEs and `ROW_NUMBER()` window functions to rank and compare top genres in North America vs Japan.
+### Task 1: Regional Preferences (NA vs. JP)
+**Logic:** Used CTEs and `ROW_NUMBER()` to rank and compare the top 3 genres in North America vs. Japan.
 
 ```sql
-WITH genre_naa AS (
-    SELECT 
-        genre AS genre_na,
-        SUM(NA_Sales) AS na_summ,
-        ROW_NUMBER() OVER (ORDER BY SUM(NA_Sales) DESC) AS row_numbbb
-    FROM `united-catfish-467316-u5`.portfolio_games.video_games
+WITH na_genres AS (
+    SELECT
+        genre,
+        ROUND(SUM(NA_Sales), 2) AS na_sales,
+        ROW_NUMBER() OVER (ORDER BY SUM(NA_Sales) DESC) AS genre_rank
+    FROM `united-catfish-467316-u5.portfolio_games.video_games`
     GROUP BY genre
-    ORDER BY na_summ DESC
-    LIMIT 3
 ),
-genre_jpp AS (
-    SELECT 
-        genre AS genre_jp,
-        SUM(JP_Sales) AS jp_summ,
-        ROW_NUMBER() OVER (ORDER BY SUM(JP_Sales) DESC) AS row_numbbb
-    FROM `united-catfish-467316-u5`.portfolio_games.video_games
+jp_genres AS (
+    SELECT
+        genre,
+        ROUND(SUM(JP_Sales), 2) AS jp_sales,
+        ROW_NUMBER() OVER (ORDER BY SUM(JP_Sales) DESC) AS genre_rank
+    FROM `united-catfish-467316-u5.portfolio_games.video_games`
     GROUP BY genre
-    ORDER BY jp_summ DESC
-    LIMIT 3
 )
 SELECT
-    a.genre_na,
-    a.na_summ,
-    p.genre_jp,
-    p.jp_summ,
-    a.row_numbbb AS rank_place
-FROM genre_naa a
-JOIN genre_jpp p 
-ON a.row_numbbb = p.row_numbbb;
-
+    na.genre_rank AS rank_place,
+    na.genre AS na_top_genre,
+    na.na_sales,
+    jp.genre AS jp_top_genre,
+    jp.jp_sales
+FROM na_genres AS na
+JOIN jp_genres AS jp
+    ON na.genre_rank = jp.genre_rank
+WHERE na.genre_rank <= 3
+ORDER BY rank_place;
 ```
 
 ### Task 2: Impact of Critic Scores
-- **Logic:**: Segmented games into performance tiers (Хіт, Середняк, Провал) using CASE WHEN and calculated average global sales.
+**Logic:** Segmented games into rating tiers (`Hit`: 90–100, `Mid-Tier`: 70–89, `Low-Rated`: <70) using `CASE WHEN` and calculated sample size and average global copies sold.
+
 ```sql
 SELECT
-    AVG(Global_Sales) AS avg_sales,
-    CASE 
-        WHEN Critic_Score BETWEEN 90 AND 100 THEN 'Хіт'
-        WHEN Critic_Score BETWEEN 70 AND 89 THEN 'Середняк'
-        ELSE 'Провал'
-    END AS characteristic_of_score
-FROM `united-catfish-467316-u5`.portfolio_games.video_games
+    CASE
+        WHEN Critic_Score >= 90 THEN 'Hit'
+        WHEN Critic_Score >= 70 THEN 'Mid-Tier'
+        ELSE 'Low-Rated'
+    END AS score_tier,
+    COUNT(*) AS games_count,
+    ROUND(AVG(Global_Sales), 2) AS avg_global_sales
+FROM `united-catfish-467316-u5.portfolio_games.video_games`
 WHERE Critic_Score IS NOT NULL
-GROUP BY characteristic_of_score
-ORDER BY avg_sales DESC;
+GROUP BY score_tier
+ORDER BY avg_global_sales DESC;
 ```
 
-### Task 3: Top Publishers & Bestsellers
-- **Logic:**: Applied PARTITION BY in a window function to extract each top publisher's #1 best-selling game.
+### Task 3: Top Publishers & Bestselling Releases
+**Logic:** Used `ROW_NUMBER()` with `PARTITION BY` to extract the #1 best-selling single-platform release for each of the top 10 publishers.
 
 ```sql
-WITH publ_ AS (
-    SELECT 
+WITH top_publishers AS (
+    SELECT
         Publisher,
-        SUM(Global_Sales) AS suma_gl_sales
-    FROM `united-catfish-467316-u5`.portfolio_games.video_games
+        ROUND(SUM(Global_Sales), 2) AS total_global_sales
+    FROM `united-catfish-467316-u5.portfolio_games.video_games`
     GROUP BY Publisher
-    ORDER BY suma_gl_sales DESC 
+    ORDER BY total_global_sales DESC
     LIMIT 10
 ),
-rankk AS (
-    SELECT 
-        u.Name,
-        u.publisher,
-        ROW_NUMBER() OVER (PARTITION BY Publisher ORDER BY u.Global_Sales DESC) AS game_rank
-    FROM `united-catfish-467316-u5`.portfolio_games.video_games u
+ranked_releases AS (
+    SELECT
+        Publisher,
+        Name,
+        ROUND(Global_Sales, 2) AS release_global_sales,
+        ROW_NUMBER() OVER (PARTITION BY Publisher ORDER BY Global_Sales DESC) AS game_rank
+    FROM `united-catfish-467316-u5.portfolio_games.video_games`
 )
-SELECT 
-    s.Name,
-    u.publisher,
-    u.suma_gl_sales
-FROM publ_ u
-JOIN rankk s 
-ON u.publisher = s.publisher
-WHERE game_rank = 1
-ORDER BY u.suma_gl_sales DESC;
+SELECT
+    tp.Publisher,
+    tp.total_global_sales,
+    rr.Name AS top_single_platform_release,
+    rr.release_global_sales
+FROM top_publishers AS tp
+JOIN ranked_releases AS rr
+    ON tp.Publisher = rr.Publisher
+WHERE rr.game_rank = 1
+ORDER BY tp.total_global_sales DESC;
 ```
 
 ## Key Insights
-* **NA vs. JP Market Divergence:**: Action ($879M) and Sports ($684M) lead North American sales, whereas Role-Playing (RPG) completely dominates Japan with $355M — more than double its second-place genre.
+- **NA vs. JP Market Divergence:** Action (879M copies) and Sports (684M) lead North American sales, whereas Role-Playing (RPG) dominates Japan with 355M copies — more than double its second-place genre.
+- **Critic Scores Impact:** "Hit" games (90–100 score) average 2.83M copies sold globally — 3.3x higher than "Mid-Tier" games (0.86M) and nearly 9x higher than "Low-Rated" titles.
+- **Publisher Market Concentration:** Nintendo leads total sales with 1.79B copies (top release: *Wii Sports*), followed by Electronic Arts (1.12B, *FIFA 16*) and Activision (731M, *Call of Duty: Modern Warfare 3*).
 
-* **Critic Scores Impact:**: "Hit" rated games (>90 score) average $2.83M in global sales — 3.3x higher than mid-tier games ($0.86M) and nearly 9x higher than low-rated titles.
-
-* **Publisher Market Concentration:**: Nintendo leads total revenue with $1.79B (top title: Wii Sports), followed by Electronic Arts ($1.12B, FIFA 16) and Activision ($731M, Call of Duty: MW3).
-
+## Takeaways
+- **Regional strategy:** Genre demand differs sharply between Western and Japanese markets, making localization and region-specific marketing essential.
+- **Quality over volume:** High critic scores strongly correlate with higher average sales per release (though outliers like bundled hits such as *Wii Sports* in the Mid-Tier can lift category averages).
 
 
 
